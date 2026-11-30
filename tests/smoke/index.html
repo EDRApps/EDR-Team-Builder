@@ -16,7 +16,10 @@
   var ce=console.error; console.error=function(){ window.__errs.push([].slice.call(arguments).join(' ')); ce.apply(console,arguments); };
   try{ localStorage.clear(); if(q.get('irid')) localStorage.setItem('edrTB_irid',q.get('irid')); if(q.get('view')) localStorage.setItem('edrTB_view',q.get('view')); }catch(e){}
   var real=window.fetch.bind(window), snap={}, rev=1, avrev=1, capKey=null;
-  if(q.get('shift')){ var _dn=Date.now.bind(Date), _off=(+q.get('shift'))*3600000; Date.now=function(){ return _dn()+_off; }; }
+  /* 3.4.0: shift `new Date()` too, not just Date.now(): the race list (statusFor's _today) uses it, so once the live
+     plan's race was over the captain run landed on the next race and the smoke test failed on live data */
+  if(q.get('shift')){ var _D=Date, _dn=_D.now.bind(_D), _off=(+q.get('shift'))*3600000;
+    window.Date=class extends _D{ constructor(){ if(arguments.length) super(...arguments); else super(_dn()+_off); } static now(){ return _dn()+_off; } }; }
   /* ?captain=1: the identified driver captains their own car, in both stored copies of the race */
   function capify(x){ if(!q.get('captain')||!x||!x.plan||x._cap) return x; var p=x.plan, r=snap.roster, id=null, nm=r&&r.ids&&r.ids[q.get('irid')];
     (p.drivers||[]).forEach(function(d){ if(d.name===nm) id=d.id; });

@@ -1268,10 +1268,10 @@ const CF_OPEN_DAYS=4;
 function cfNow(){ return Date.now(); }
 function cfOpensAt(byId){ const cp=confirmPlan(byId); return (cp&&cp.start)?cp.start-CF_OPEN_DAYS*86400000:0; }
 function cfOpen(byId){ const at=cfOpensAt(byId); return !!at && cfNow()>=at; }
-/* ===== Car voice channels =====
-   What the bot posts in each car's Discord voice channel (WP build: plan.channels, used by
+/* ===== Car channels (voice + text since 3.4.0) =====
+   What the bot posts (and pins) in each car's Discord text channel (WP build: plan.channels, used by
    edr_tb_vc_run). Absolute times so Discord can show every reader their own clock. */
-function vcAction(act){ _vcMsg='Car voice channels run on the live site (WordPress).'; renderContent(); }   /* WP build overrides: POST /vc */
+function vcAction(act){ _vcMsg='Car channels run on the live site (WordPress).'; renderContent(); }   /* WP build overrides: POST /vc */
 let VC_STATE={ready:false, events:{}}, _vcMsg='', _vcArm=false;
 function channelPlan(byId){
   if(!state.evsel) return null;
@@ -1292,15 +1292,16 @@ function renderVcAdmin(byId){
   let first=0, last=0; cp.cars.forEach(function(c){ c.stints.forEach(function(t){ if(!first||t.s<first) first=t.s; if(t.e>last) last=t.e; }); });
   const st=((VC_STATE||{}).events||{})[cp.ev]||{}, n=Object.keys(st.chans||{}).length, locked=state.teamsLocked&&state.stintsLocked;
   const line=st.deleted?'<span style="color:var(--dim)">Deleted '+fmtWhen(st.deleted*1000)+'.</span>'
-    :n?'<span style="color:var(--green)">'+n+' channel'+(n===1?'':'s')+' open since '+fmtWhen(st.created*1000)+'</span> · deleted around '+fmtWhen(last+12*3600000)
+    :n?'<span style="color:var(--green)">'+n+' car'+(n===1?'':'s')+' open since '+fmtWhen(st.created*1000)+'</span> · deleted around '+fmtWhen(last+12*3600000)
     :'Made around '+fmtWhen(first-86400000)+' (the day before), or earlier for a car once all its drivers confirm · deleted around '+fmtWhen(last+12*3600000);
   return '<div class="importbox" style="margin-bottom:16px">'
-    +'<div class="meta" style="text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Discord car voice channels · Racing Preparation and Events</div>'
+    +'<div class="meta" style="text-transform:uppercase;letter-spacing:.04em;margin-bottom:6px">Discord car channels · voice + text</div>'
     +'<div class="meta">'+line+'</div>'
-    +'<div class="meta" style="margin-top:4px">One per car: '+esc(cp.cars.map(function(c){ return c.name; }).join(', '))+'. Each car\'s stints are posted in its chat and reposted if they change.</div>'
+    +'<div class="meta" style="margin-top:4px">A voice channel and a text channel per car, in the race category: '+esc(cp.cars.map(function(c){ return c.name; }).join(', '))+'. Each car\'s stints are posted and pinned in its text channel, and reposted if they change.</div>'
     +(VC_STATE.ready?'':'<div class="meta" style="color:var(--amber);margin-top:4px">Not set up yet: the bot token and server or category ID go in WordPress → Settings → EDR Team Builder.</div>')
     +(locked||n?'':'<div class="meta" style="color:var(--amber);margin-top:4px">They are only made once the line-up and the stints are both locked.</div>')
     +(st.err?'<div class="meta" style="color:var(--red);margin-top:4px">Last problem: '+esc(st.err)+'</div>':'')
+    +(!st.err&&st.warn?'<div class="meta" style="color:var(--amber);margin-top:4px">'+esc(st.warn)+'</div>':'')
     +'<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">'
     +'<button class="btn btn-ghost" data-action="vcdo" data-a="test" style="font-size:10px;padding:5px 12px">Test the bot</button>'
     +'<button class="btn btn-ghost" data-action="vcdo" data-a="create" style="font-size:10px;padding:5px 12px">'+(n?'Repost stints now':'Make channels now')+'</button>'
@@ -4125,7 +4126,7 @@ function renderStints(byId){
       });
     });
   });
-  if(_autoHtml) html+='<details class="autobox"'+(_autoOpen?' open':'')+'><summary data-action="autotoggle">Race-day automation: Discord reminders, voice channels, weather</summary><div style="margin-top:12px">'+_autoHtml+'</div></details>';
+  if(_autoHtml) html+='<details class="autobox"'+(_autoOpen?' open':'')+'><summary data-action="autotoggle">Race-day automation: Discord reminders, car channels, weather</summary><div style="margin-top:12px">'+_autoHtml+'</div></details>';
   return html;
 }
 let _autoOpen=false, _resetArm=false, _phoneCar='', _tankArm='';
@@ -4283,11 +4284,11 @@ function renderHome(byId){
      the server skips them silently, so say so here instead of listing them as scheduled. */
   const hookOff=(typeof EDR_TB!=='undefined'&&EDR_TB&&EDR_TB.remind_hook==='no');
   const when=start?(hookOff
-      ?'<b style="color:var(--amber)">Discord reminders and swap pings are OFF: no team-channel webhook is set (WordPress → Settings → EDR Team Builder → "Discord webhook (stint confirmations)").</b> Car voice channels '+fmtWhen(start-86400000)+', or earlier for a car once all its drivers confirm.'
-      :'Discord: 4-day reminder '+fmtWhen(start-4*86400000)+', 2-day reminder '+fmtWhen(start-2*86400000)+', car voice channels '+fmtWhen(start-86400000)+', or earlier for a car once all its drivers confirm.'):'';
+      ?'<b style="color:var(--amber)">Discord reminders and swap pings are OFF: no team-channel webhook is set (WordPress → Settings → EDR Team Builder → "Discord webhook (stint confirmations)").</b> Car voice + text channels '+fmtWhen(start-86400000)+', or earlier for a car once all its drivers confirm.'
+      :'Discord: 4-day reminder '+fmtWhen(start-4*86400000)+', 2-day reminder '+fmtWhen(start-2*86400000)+', car voice + text channels '+fmtWhen(start-86400000)+', or earlier for a car once all its drivers confirm.'):'';
   const pqGap=nCars?pqMissing(byId):[];
   h+=homeStep(5,'Publish the plan', pub?(hookOff?'warn':'done'):(nCars?'todo':'todo'),
-    (pub?'Published: line-up and stints are locked. ':'Not published. The Discord reminders and voice channels only run once it is. ')+when
+    (pub?'Published: line-up and stints are locked. ':'Not published. The Discord reminders and car channels only run once it is. ')+when
       +(!pub&&pqGap.length?' <b style="color:var(--amber)">Practice / qualifying has nobody yet: '+esc(pqGap.join(', '))+'.</b>':''),
     nCars?(pub?hbtn('Unpublish','publish',' data-on="0"'):hbtn(_pubArm?'Tap again: publish anyway':'Publish plan','publish',' data-on="1"'+(_pubArm?' style="background:var(--amber)"':''),true)):'');
   /* 6 race day */
@@ -4299,7 +4300,7 @@ function renderHome(byId){
     const posted=(typeof CONFIRM_POSTED!=='undefined'&&CONFIRM_POSTED&&CONFIRM_POSTED[state.evsel])||{};
     rd+=' Reminders sent: '+(posted.d4?'4-day ✓':'4-day —')+', '+(posted.d2?'2-day ✓':'2-day —')+'.';
     const vc=((typeof VC_STATE!=='undefined'&&VC_STATE&&VC_STATE.events)||{})[state.evsel]||{};
-    rd+=' Voice channels: '+(vc.deleted?'deleted':(Object.keys(vc.chans||{}).length?'open':'not made yet'))+'.';
+    rd+=' Car channels: '+(vc.deleted?'deleted':(Object.keys(vc.chans||{}).length?'open':'not made yet'))+'.';
   } else rd='Confirmations open 4 days before the race once stints are set.';
   h+=renderSwapAdmin(byId).replace('margin-bottom:14px','margin:0');
   h+=homeStep(6,'Race weekend', 'todo', rd, hbtn('Race-day view','gotab',' data-tab="raceday"'));
@@ -4311,7 +4312,10 @@ function renderHome(byId){
 /* ===== Race day (3.0): who is in each car now, how long is left, who is next. "Driver change
    done" moves the rest of that car's stints to start from now (stored server-side for everyone)
    and pings the stint channel. Works from a phone at the pit wall; no telemetry needed. ===== */
-let RACEDAY={}, _rdMsg='', _sumText='', _sumMsg='';
+let RACEDAY={}, _rdMsg='', _sumText='', _sumMsg='', _rdArm=null;   /* 3.4.0 _rdArm: {key, n, until} while an early change waits for its second tap */
+const RD_EARLY_MIN=20, RD_ARM_MS=8000;   /* the big button shows from 20 min before the stint's planned end; an early change needs a second tap within 8 s */
+function fmtShift(ms){ const m=Math.round(Math.abs(ms)/60000), h=Math.floor(m/60); return h?h+' h '+String(m%60).padStart(2,'0')+' m':m+' min'; }
+function possList(a){ const p=a.map(function(x){ return x+'\'s'; }); return p.length<2?p.join(''):p.slice(0,-1).join(', ')+' and '+p[p.length-1]; }
 function rdPost(body){ return Promise.reject(new Error('Race day runs on the live site.')); }       /* WP build overrides: POST /raceday */
 function summaryPost(dry){ return Promise.reject(new Error('The race summary runs on the live site.')); }   /* WP build overrides: POST /summary */
 function rdTimes(c){
@@ -4333,16 +4337,32 @@ function rdBody(c,byId,now){
     body='<div class="meta" style="text-transform:uppercase;letter-spacing:.06em">Now · stint '+(cur.i+1)+'</div><div class="rd-big">'+esc(name(cur.i))+'</div>'
       +'<div class="rd-bar"><span style="width:'+Math.min(100,pct)+'%"></span></div>'
       +'<div class="meta">'+fmtLeft(cur.e-now)+' left · ends about '+fmtHM(cur.e)+'</div>'
-      +(nx?'<div class="meta" style="margin-top:6px">Next: <b style="color:#fff">'+esc(name(nx.i))+'</b> at about '+fmtHM(nx.s)+'</div>'
-          +'<button class="btn btn-amber avfree" data-action="rdchange" data-key="'+esc(c.key)+'" data-n="'+(cur.i+1)+'" style="margin-top:10px;font-size:11px;padding:8px 14px">Driver change done: '+esc(name(nx.i))+' is in</button>':'<div class="meta" style="margin-top:6px">Last stint.</div>');
+      +(nx?'<div class="meta" style="margin-top:6px">Next: <b style="color:#fff">'+esc(name(nx.i))+'</b> at about '+fmtHM(nx.s)+'</div>'+rdChangeCtl(c,T,cur,nx,name,now):'<div class="meta" style="margin-top:6px">Last stint.</div>');
   }
   return body;
+}
+/* 3.4.0: the "Driver change done" button only from 20 min before the current stint's planned end.
+   Before that a small "Early driver change?" link; its first tap says plainly how far the car's later
+   stints move, a second tap within 8 s does it (Saturday's 992 Cup: one tap 13 min after the green
+   pulled a car's stints 2 h 08 m early). */
+function rdChangeCtl(c,T,cur,nx,name,now){
+  const n=cur.i+1, attr=' data-key="'+esc(c.key)+'" data-n="'+n+'"';
+  if(now>=cur.e-RD_EARLY_MIN*60000)
+    return '<button class="btn btn-amber avfree" data-action="rdchange"'+attr+' style="margin-top:10px;font-size:11px;padding:8px 14px">Driver change done: '+esc(name(nx.i))+' is in</button>';
+  const arm=_rdArm&&_rdArm.key===c.key&&_rdArm.n===n&&Date.now()<_rdArm.until;
+  if(!arm) return '<div style="margin-top:8px"><span class="wiz-link avfree" data-action="rdearly"'+attr+' style="font-size:11px">Early driver change?</span></div>';
+  const who=[]; T.slice(n).forEach(function(t){ const nm=name(t.i); if(nm!=='nobody yet'&&who.indexOf(nm)<0) who.push(nm); });
+  const d=now-nx.s;
+  return '<div class="meta" style="margin-top:8px;color:var(--amber);line-height:1.5">Early change: this puts <b style="color:#fff">'+esc(name(nx.i))+'</b> in now, '+fmtShift(d)+' '+(d<0?'before':'after')+' the plan, and moves '
+      +esc(possList(who.length?who:['the later']))+' stints '+fmtShift(d)+' '+(d<0?'earlier':'later')+'.</div>'
+    +'<button class="btn btn-amber avfree" data-action="rdchange" data-force="1"'+attr+' style="margin-top:8px;font-size:11px;padding:8px 14px">Yes, '+esc(name(nx.i))+' is in now</button>'
+    +' <span class="wiz-link avfree" data-action="rdcancel" style="font-size:11px;margin-left:8px">Cancel</span>';
 }
 function renderRaceDay(byId){
   if(!state.evsel) return '<div class="meta">No race selected.</div>';
   const cars=stintCars(byId); if(!cars.length) return '<div class="importbox"><div class="meta">No line-up or stints for this race yet.</div></div>';
   const now=Date.now();
-  let h='<div class="meta" style="margin-bottom:12px">Live view for race day. Times in '+esc(tzLabel())+'. It refreshes by itself every 30 seconds. Tap <b>Driver change done</b> the moment the new driver leaves the pits, and the rest of that car\'s stints move to match.</div>';
+  let h='<div class="meta" style="margin-bottom:12px">Live view for race day. Times in '+esc(tzLabel())+'. It refreshes by itself every 30 seconds. It does not follow the race by itself: tap <b>Driver change done</b> the moment the new driver leaves the pits, and the rest of that car\'s stints move to match. The button shows from '+RD_EARLY_MIN+' minutes before a stint\'s planned end; for an earlier change use <b>Early driver change?</b>.</div>';
   cars.forEach(function(c){
     const body=rdBody(c,byId,now);
     const r=objOr(objOr(RACEDAY[state.evsel])[c.key]);
@@ -4616,12 +4636,16 @@ document.getElementById('content').addEventListener('click',e=>{
   if(e.target.dataset.action==='avusual'){ const nm=state.me, u=usualTimes(nm); if(u&&canEditAvail(nm)){ const st=(state.availStore[state.evsel]=state.availStore[state.evsel]||{}); st[nm]=u.slots.slice();
       (_availDirty[state.evsel]=_availDirty[state.evsel]||{})[nm]=1; _avMsg='Ticked '+u.slots.length+' block'+(u.slots.length===1?'':'s')+' from your last '+u.from+' race'+(u.from===1?'':'s')+'. Check them, then Submit.'; _avErr=false; applyAvailToDrivers(); save(); renderContent(); } return; }
   const rdc=e.target.closest&&e.target.closest('[data-action="rdchange"]');
-  if(rdc){ const byId=modelById(), c=stintCars(byId).find(function(x){ return x.key===rdc.dataset.key; }), n=+rdc.dataset.n; if(c&&c.times[n]){
+  const rde=e.target.closest&&e.target.closest('[data-action="rdearly"]');
+  if(rde){ const arm={key:rde.dataset.key, n:+rde.dataset.n, until:Date.now()+RD_ARM_MS}; _rdArm=arm; _rdMsg=''; renderContent();
+    setTimeout(function(){ if(_rdArm===arm){ _rdArm=null; renderContent(); } }, RD_ARM_MS+100); return; }
+  if(e.target.closest&&e.target.closest('[data-action="rdcancel"]')){ _rdArm=null; renderContent(); return; }
+  if(rdc){ const byId=modelById(), c=stintCars(byId).find(function(x){ return x.key===rdc.dataset.key; }), n=+rdc.dataset.n, force=rdc.dataset.force==='1'; _rdArm=null; if(c&&c.times[n]){
       const shift=Date.now()-(WIN_START_MS+c.times[n].s*60000), T=c.times.map(function(t){ return WIN_START_MS+t.s*60000+shift; });
       const nm=function(i){ const id=c.arr[i], m=(id!=null&&c.team.map(String).indexOf(String(id))>=0)?byId[id]:null; return m?m.name.split(' ')[0]:'nobody'; };
       const say='🔄 **'+c.label+'**: '+nm(n)+' is in the car (stint '+(n+1)+').'+(c.times[n+1]?' Next: '+nm(n+1)+' around <t:'+Math.round(T[n+1]/1000)+':t>.':' Last stint.');
       _rdMsg='Saving…'; renderContent();
-      rdPost({ev:state.evsel, key:c.key, action:'change', n:n, shift:shift, by:(state.me||'').split(' ')[0], say:say})
+      rdPost(Object.assign({ev:state.evsel, key:c.key, action:'change', n:n, shift:shift, by:(state.me||'').split(' ')[0], say:say}, force?{force:1}:{}))
         .then(function(j){ if(j&&j.raceday) RACEDAY[state.evsel]=j.raceday; _rdMsg='Marked. '+nm(n)+'\'s stint runs from now.'; renderContent(); })
         .catch(function(err){ _rdMsg=(err&&err.message)||'Could not reach the server.'; renderContent(); }); } return; }
   const rdu=e.target.closest&&e.target.closest('[data-action="rdundo"]');

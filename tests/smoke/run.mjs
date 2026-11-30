@@ -79,7 +79,9 @@ for (const [label, opts] of [['admin desktop', {}], ['admin phone', { phone: tru
 if (!irid) fails.push('driver: no roster iRacing ID matches a driver in a car');
 else {
   const label = 'driver phone (Sydney clock)';
-  const page = await open(label, `?driver=1&irid=${irid}`, { phone: true, tz: 'Australia/Sydney' });
+  // 3.4.0: a day before the live plan's green flag, so this keeps working once that race has been run
+  const g0 = (p.confirm && p.confirm.start) || ((p.channels?.cars || [])[0]?.stints?.[0]?.s) || 0;
+  const page = await open(label, `?driver=1&irid=${irid}${g0 ? `&shift=${(g0 - 86400000 - Date.now()) / 3600000}` : ''}`, { phone: true, tz: 'Australia/Sydney' });
   const step = () => page.evaluate(() => (document.getElementById('edr-tb-app').innerText.match(/STEP (\d) OF 4/) || [])[1] || '');
   if ((await step()) !== '2') fails.push(`${label}: expected step 2 (race), got "${await step()}"`);
   await page.evaluate(() => document.querySelector('[data-action=wizrace]')?.click()); await sleep(600);
@@ -186,7 +188,7 @@ if (irid) {
     await page.evaluate(() => localStorage.setItem('edrTB_cpin', '123456'));
     await go4(page); await sleep(600);
     const t2 = await txt(page);
-    if (!/RACE DAY/i.test(t2) || !/Driver change done|Last stint|Finished/i.test(t2)) fails.push(`${lab2}: no race-day block`);
+    if (!/RACE DAY/i.test(t2) || !/Driver change done|Early driver change\?|Last stint|Finished/i.test(t2)) fails.push(`${lab2}: no race-day block`);
     if (!/CAPTAIN'S REPORT/i.test(t2)) fails.push(`${lab2}: no report form`);
     await page.type('input[data-capf=result]', 'P4 in class');
     await page.evaluate(() => document.querySelector('[data-action=capfol][data-v=mostly]').click()); await sleep(200);

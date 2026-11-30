@@ -11,6 +11,7 @@ Output defaults to "Admin Folder/edr-team-builder-V2.zip" — the copy the websi
 uploads, named to match the filename in Admin Folder/HANDOFF.md. Override with EDR_ZIP.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,8 +23,10 @@ REPO = os.path.normpath(os.path.join(PLUGIN, "..", ".."))            # repo root
 OUT = os.environ.get("EDR_ZIP", os.path.join(REPO, "Admin Folder", "edr-team-builder-V2.zip"))
 
 # build/ is the assembler and this script; neither belongs in a plugin install
-EXCLUDE_DIRS = {"build", "__pycache__"}
+EXCLUDE_DIRS = {"build", "__pycache__", ".claude"}   # .claude: local Claude Code settings (3.4.0: they were in the zip)
 EXCLUDE_FILES = {".DS_Store"}
+# iCloud conflict copies ("builder 2.js") sit beside the real file in this iCloud checkout; never ship them
+ICLOUD_DUP = re.compile(r" \d+(\.[^.]+)?$")
 
 # Text going into the zip is normalised to LF, which is what the repo stores and what a zip
 # built on Linux contains. Without this the artifact depends on the packager's git settings:
@@ -56,7 +59,7 @@ def main():
         for root, dirs, files in os.walk(PLUGIN):
             dirs[:] = sorted(d for d in dirs if d not in EXCLUDE_DIRS)
             for name in sorted(files):
-                if name in EXCLUDE_FILES:
+                if name in EXCLUDE_FILES or ICLOUD_DUP.search(name):
                     continue
                 full = os.path.join(root, name)
                 # entries are prefixed with edr-team-builder/ so WordPress unpacks a plugin folder

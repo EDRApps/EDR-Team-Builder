@@ -2,7 +2,7 @@
 /**
  * Plugin Name: EDR Team Builder
  * Description: Endurotech Racing endurance team + stint planner. Pulls Garage 61 pace and official iRacing session times, collects driver availability in-house, and builds Pro/Casual teams and stint rotations. Add the [edr_team_builder] shortcode to a page.
- * Version: 3.3.1
+ * Version: 3.4.0
  * Author: Endurotech Racing
  * License: GPL-2.0-or-later
  */
@@ -11,7 +11,7 @@ if (!defined('ABSPATH')) exit; // no direct access
 
 define('EDR_TB_DIR', plugin_dir_path(__FILE__));
 define('EDR_TB_URL', plugin_dir_url(__FILE__));
-define('EDR_TB_VER', '3.3.1');
+define('EDR_TB_VER', '3.4.0');
 
 require_once EDR_TB_DIR . 'includes/garage61.php';
 require_once EDR_TB_DIR . 'includes/iracing.php';
@@ -200,9 +200,9 @@ function edr_tb_settings_page() {
           <tr><th scope="row">Discord webhook (stint confirmations)</th>
             <td><input type="text" name="edr_tb_settings[confirm_webhook]" value="<?php echo esc_attr($s['confirm_webhook']); ?>" class="regular-text" autocomplete="off" placeholder="https://discord.com/api/webhooks/...">
             <p class="description">The <strong>team channel</strong> drivers read. Once the line-up and stints are locked, the builder posts here 4 days before the race asking everyone to confirm their stints, and again 2 days before naming whoever has not. Leave blank to turn the reminders off.</p></td></tr>
-          <tr><th scope="row">Discord bot token (car voice channels)</th>
+          <tr><th scope="row">Discord bot token (car voice + text channels)</th>
             <td><input type="password" name="edr_tb_settings[discord_bot_token]" value="<?php echo esc_attr($s['discord_bot_token']); ?>" class="regular-text" autocomplete="off">
-            <p class="description">Lets the builder make one <strong>voice channel per car</strong> the day before an endurance race, post that car's stints in the channel's chat, and delete the channels after the race. The bot needs <em>View Channels</em>, <em>Manage Channels</em> and <em>Send Messages</em> in the category below. Leave blank to turn it off. Never share this token.</p></td></tr>
+            <p class="description">Lets the builder make a <strong>voice channel and a text channel per car</strong> the day before an endurance race (or once all that car's drivers confirm), post and pin that car's stints in its text channel, and delete both after the race. The bot needs <em>View Channels</em>, <em>Manage Channels</em>, <em>Send Messages</em> and <em>Pin Messages</em> (or <em>Manage Messages</em>) in the category below. Leave blank to turn it off. Never share this token.</p></td></tr>
           <tr><th scope="row">Discord server ID</th>
             <td><input type="text" name="edr_tb_settings[discord_guild_id]" value="<?php echo esc_attr($s['discord_guild_id']); ?>" class="regular-text" autocomplete="off">
             <p class="description">Discord &rarr; Settings &rarr; Advanced &rarr; Developer Mode on, then right-click the EDR server icon &rarr; Copy Server ID.</p></td></tr>
@@ -1591,7 +1591,7 @@ function edr_tb_confirm_announce($ev, $name, $st, $sig, $cant) {
         $key = (string) ($d['key'] ?? '');
         if ($key !== '' && $car !== '' && in_array($key, edr_tb_vc_confirmed_cars($plan), true)) {
             $vcs = edr_tb_vc_public(); $open = edr_tb_vc_state_get($ev);
-            $msg .= "\n🎙️ All of **" . $car . '** confirmed' . (!empty($vcs['ready']) && empty($open['chans'][$key]['id']) ? ': its voice channel opens in a minute.' : '.');
+            $msg .= "\n🎙️ All of **" . $car . '** confirmed' . (!empty($vcs['ready']) && empty($open['chans'][$key]['id']) ? ': its voice and text channels open in a minute.' : '.');
         }
         if (!$status['pending'] && !$status['no']) $msg .= "\n🏁 That's everyone. All stints confirmed for **" . explode('|', $ev)[0] . '**.';
     } else {
@@ -1723,6 +1723,12 @@ function edr_tb_rest_raceday(WP_REST_Request $req) {
     if (!isset($all[$ev]) || !is_array($all[$ev])) $all[$ev] = array();
     $cur = isset($all[$ev][$key]) ? (array) $all[$ev][$key] : array('shift' => 0, 'n' => 0, 'at' => 0);
     if ($act === 'change') {
+        /* 3.4.0: a change that moves the car's later stints more than 3 hours from where they are now
+           must come from the two-tap "Early driver change?" confirm (force=1). Saturday's 992 Cup had a
+           tap 13 minutes after the green that pulled a car's stints 2 h 08 m early. */
+        $n = intval($req->get_param('n')); $shift = intval($req->get_param('shift'));
+        $delta = $shift - ($n >= intval($cur['n'] ?? 0) ? intval($cur['shift'] ?? 0) : 0);
+        if (abs($delta) > 3 * HOUR_IN_SECONDS * 1000 && !$req->get_param('force')) { $wpdb->query("SELECT RELEASE_LOCK('edr_tb_avail_write')"); return new WP_Error('big_shift', 'That would move this car\'s stints more than 3 hours. Use "Early driver change?" to confirm it.', array('status' => 409)); }
         if (time() - intval($cur['at'] ?? 0) < 30) { $wpdb->query("SELECT RELEASE_LOCK('edr_tb_avail_write')"); return new WP_Error('dup', 'Someone just marked this change.', array('status' => 409)); }
         $cur = array('shift' => intval($req->get_param('shift')), 'n' => max(0, min(400, intval($req->get_param('n')))), 'at' => time(),
                      'by' => substr(sanitize_text_field((string) $req->get_param('by')), 0, 40), 'prev' => array('shift' => $cur['shift'] ?? 0, 'n' => $cur['n'] ?? 0));
@@ -2008,14 +2014,17 @@ add_action('init', function () {
 register_deactivation_hook(__FILE__, function () { wp_clear_scheduled_hook('edr_tb_confirm_tick'); });
 
 /* ----------------------------------------------------------------
- * Car voice channels (2.6.0)
+ * Car channels (2.6.0, text channels 3.4.0)
  *
  * The day before an endurance race the bot makes one voice channel per car inside the team's
- * "Racing Preparation and Events" category, posts that car's stints in the channel's built-in
- * chat, reposts them if they change, and deletes the channels after the race. Needs a bot token:
+ * race category (saved category ID; the name is only a fallback), plus (3.4.0) a text channel per
+ * car beside it: drivers found typing in a voice channel's built-in chat too awkward. The car's
+ * stints are posted and pinned in the text channel, reposted (and re-pinned) if they change, and
+ * both channels are deleted after the race. Needs a bot token:
  * webhooks can post but cannot create or delete channels. What to post comes from the plan
  * (plan.channels, written by the admin's browser on save: car names, drivers, stint times).
- * State per event lives in edr_tb_vc: {ev: {created, deleted, cat, chans: {carKey: {id, name, hash}}, err}}.
+ * State per event lives in edr_tb_vc: {ev: {created, deleted, cat, chans: {carKey: {id, name, hash, tid, thash, pin}}, err, warn}}
+ * (id = voice channel, tid = text channel, thash/pin = last stint post in the text channel and its pinned message).
  * ---------------------------------------------------------------- */
 define('EDR_TB_VC_BEFORE', DAY_IN_SECONDS);        // create this long before the first car starts
 define('EDR_TB_VC_AFTER',  12 * HOUR_IN_SECONDS);  // delete this long after the last car finishes
@@ -2042,7 +2051,7 @@ function edr_tb_discord_api($method, $path, $body = null) {
     if ($code < 200 || $code >= 300) {
         $why = is_array($json) && isset($json['message']) ? $json['message'] : 'HTTP ' . $code;
         if ($code === 401) $why = 'the bot token is wrong';
-        if ($code === 403) $why = 'the bot is missing a permission (View Channels, Manage Channels, Send Messages) in that category';
+        if ($code === 403) $why = 'the bot is missing a permission (View Channels, Manage Channels, Send Messages, Pin Messages) in that category';
         return new WP_Error('discord', 'Discord refused: ' . $why, array('status' => 502, 'http' => $code, 'dc' => intval(is_array($json) ? ($json['code'] ?? 0) : 0)));
     }
     return is_array($json) ? $json : array();
@@ -2086,13 +2095,23 @@ function edr_tb_vc_text($car, $ch) {
     return implode("\n", $lines);
 }
 
+/** Post (in chunks) to a channel. Returns the first message's ID (3.4.0, for pinning), or a WP_Error. */
 function edr_tb_vc_post($channelId, $text) {
+    $first = '';
     foreach (edr_tb_discord_chunks($text) as $i => $chunk) {
         if ($i) sleep(1);
         $r = edr_tb_discord_api('POST', '/channels/' . $channelId . '/messages', array('content' => $chunk, 'allowed_mentions' => array('parse' => array())));
         if (is_wp_error($r)) return $r;
+        if ($first === '') $first = (string) ($r['id'] ?? '');
     }
-    return true;
+    return $first !== '' ? $first : true;
+}
+
+/** 3.4.0: a Discord-safe text channel name from the car name ("Pro 2" -> "pro-2"). */
+function edr_tb_vc_slug($name) {
+    $s = strtolower(remove_accents((string) $name));
+    $s = trim(preg_replace('/[^a-z0-9]+/', '-', $s), '-');
+    return $s !== '' ? substr($s, 0, 90) : 'car';
 }
 
 function edr_tb_vc_state_get($ev) { $all = (array) get_option('edr_tb_vc', array()); return isset($all[$ev]) ? (array) $all[$ev] : array(); }
@@ -2128,30 +2147,49 @@ function edr_tb_vc_sync($plan, $only = null) {   // $only: car keys to make/refr
     }
     $st['cat'] = $cat;
     $chans = isset($st['chans']) ? (array) $st['chans'] : array();
-    $made = 0; $posted = 0;
+    $made = 0; $posted = 0; $warn = '';
     foreach ((array) $ch['cars'] as $car) {
         $key = (string) ($car['key'] ?? ''); if ($key === '') continue;
         if ($only !== null && !in_array($key, $only, true)) continue;
         $name = substr((string) ($car['name'] ?? 'Car'), 0, 90);
-        if (empty($chans[$key]['id'])) {
+        $c = isset($chans[$key]) ? (array) $chans[$key] : array();
+        $fail = function ($r) use (&$st, &$chans, &$c, $key, $ev) { $chans[$key] = $c; $st['chans'] = $chans; $st['err'] = $r->get_error_message(); edr_tb_vc_state_put($ev, $st); return $r; };
+        if (empty($c['id'])) {   // voice channel
             if ($made) sleep(1);
             $r = edr_tb_discord_api('POST', '/guilds/' . $guild . '/channels', array('name' => $name, 'type' => 2, 'parent_id' => $cat));
-            if (is_wp_error($r)) { $st['chans'] = $chans; $st['err'] = $r->get_error_message(); edr_tb_vc_state_put($ev, $st); return $r; }
-            $chans[$key] = array('id' => (string) $r['id'], 'name' => $name, 'hash' => '');
+            if (is_wp_error($r)) return $fail($r);
+            $c = array_merge($c, array('id' => (string) $r['id'], 'name' => $name, 'hash' => ''));
+            $made++;
+        }
+        if (empty($c['tid'])) {  // 3.4.0: text channel beside it (cars opened before 3.4.0 get theirs on the next sync)
+            if ($made) sleep(1);
+            $r = edr_tb_discord_api('POST', '/guilds/' . $guild . '/channels', array('name' => edr_tb_vc_slug($name), 'type' => 0, 'parent_id' => $cat,
+                'topic' => 'Stints and chat for ' . $name . ' · ' . ($ch['name'] ?? 'endurance race') . '. Deleted after the race.'));
+            if (is_wp_error($r)) return $fail($r);
+            $c = array_merge($c, array('tid' => (string) $r['id'], 'thash' => '', 'pin' => ''));
             $made++;
         }
         $text = edr_tb_vc_text($car, $ch);
         $hash = md5($text);
-        if ($chans[$key]['hash'] !== $hash) {
-            $body = ($chans[$key]['hash'] === '' ? '' : "🔄 **Updated stints**\n") . $text;
-            $r = edr_tb_vc_post($chans[$key]['id'], $body);
-            if (is_wp_error($r)) { $st['chans'] = $chans; $st['err'] = $r->get_error_message(); edr_tb_vc_state_put($ev, $st); return $r; }
-            $chans[$key]['hash'] = $hash; $posted++;
+        if ((string) ($c['thash'] ?? '') !== $hash) {
+            $body = ((string) ($c['thash'] ?? '') === '' ? '' : "🔄 **Updated stints**\n") . $text;
+            $r = edr_tb_vc_post($c['tid'], $body);
+            if (is_wp_error($r)) return $fail($r);
+            $c['thash'] = $hash; $c['hash'] = $hash; $posted++;
+            if (is_string($r) && $r !== '') {   // pin the newest stints, unpin the old post; a missing pin permission is a warning, not a failure
+                $pr = edr_tb_discord_api('PUT', '/channels/' . $c['tid'] . '/pins/' . $r);
+                if (is_wp_error($pr)) $warn = 'Posted the stints but could not pin them: ' . $pr->get_error_message();
+                else {
+                    if (!empty($c['pin'])) edr_tb_discord_api('DELETE', '/channels/' . $c['tid'] . '/pins/' . $c['pin']);
+                    $c['pin'] = $r;
+                }
+            }
         }
+        $chans[$key] = $c;
     }
     $st['chans'] = $chans;
     if (empty($st['created'])) $st['created'] = time();
-    $st['err'] = '';
+    $st['err'] = ''; $st['warn'] = $warn;
     edr_tb_vc_state_put($ev, $st);
     return array('made' => $made, 'posted' => $posted);
 }
@@ -2160,11 +2198,14 @@ function edr_tb_vc_delete($ev) {
     $st = edr_tb_vc_state_get($ev);
     $chans = isset($st['chans']) ? (array) $st['chans'] : array();
     foreach ($chans as $key => $c) {
-        if (empty($c['id'])) continue;
-        $r = edr_tb_discord_api('DELETE', '/channels/' . $c['id']);
-        if (is_wp_error($r)) { $st['err'] = $r->get_error_message(); edr_tb_vc_state_put($ev, $st); return $r; }
+        foreach (array('tid', 'id') as $f) {   // 3.4.0: text channel, then voice channel
+            if (empty($c[$f])) continue;
+            $r = edr_tb_discord_api('DELETE', '/channels/' . $c[$f]);
+            if (is_wp_error($r)) { $chans[$key] = $c; $st['chans'] = $chans; $st['err'] = $r->get_error_message(); edr_tb_vc_state_put($ev, $st); return $r; }
+            unset($c[$f]);
+            sleep(1);
+        }
         unset($chans[$key]);
-        sleep(1);
     }
     $st['chans'] = $chans; $st['deleted'] = time(); $st['err'] = '';
     edr_tb_vc_state_put($ev, $st);
@@ -2247,17 +2288,24 @@ function edr_tb_rest_vc(WP_REST_Request $req) {
         if ($guild === '') { $c = edr_tb_discord_api('GET', '/channels/' . $cat); if (is_wp_error($c)) return $c; $guild = (string) ($c['guild_id'] ?? ''); }
         $r = edr_tb_discord_api('POST', '/guilds/' . $guild . '/channels', array('name' => 'EDR test channel', 'type' => 2, 'parent_id' => $cat));
         if (is_wp_error($r)) return $r;
-        $p = edr_tb_vc_post($r['id'], "🔧 Test from the EDR Team Builder: this voice channel was made by the bot and is deleted again straight away.");
+        sleep(1);
+        $t = edr_tb_discord_api('POST', '/guilds/' . $guild . '/channels', array('name' => 'edr-test-channel', 'type' => 0, 'parent_id' => $cat));
+        $p = is_wp_error($t) ? $t : edr_tb_vc_post($t['id'], "🔧 Test from the EDR Team Builder: this text channel and a voice channel were made by the bot and are deleted again straight away.");
+        $pin = (!is_wp_error($p) && is_string($p)) ? edr_tb_discord_api('PUT', '/channels/' . $t['id'] . '/pins/' . $p) : null;
         sleep(1);
         $d = edr_tb_discord_api('DELETE', '/channels/' . $r['id']);
+        $d2 = is_wp_error($t) ? array() : edr_tb_discord_api('DELETE', '/channels/' . $t['id']);
         if (is_wp_error($p)) return $p;
-        if (is_wp_error($d)) return new WP_Error('discord', 'Made the test channel but could not delete it: ' . $d->get_error_message(), array('status' => 502));
-        return rest_ensure_response(array('ok' => true, 'message' => 'Bot works: made a voice channel in the category, posted in its chat, and deleted it.'));
+        if (is_wp_error($d)) return new WP_Error('discord', 'Made the test channels but could not delete the voice one: ' . $d->get_error_message(), array('status' => 502));
+        if (is_wp_error($d2)) return new WP_Error('discord', 'Made the test channels but could not delete the text one: ' . $d2->get_error_message(), array('status' => 502));
+        if (is_wp_error($pin)) return rest_ensure_response(array('ok' => true, 'message' => 'Bot mostly works: made a voice and a text channel, posted, and deleted them, but could not pin the post (' . $pin->get_error_message() . '). Give the bot Pin Messages in that category.'));
+        return rest_ensure_response(array('ok' => true, 'message' => 'Bot works: made a voice and a text channel in the category, posted and pinned in the text one, and deleted both.'));
     }
     if ($act === 'create') {
         $r = edr_tb_vc_sync($plan);
         if (is_wp_error($r)) return $r;
-        return rest_ensure_response(array('ok' => true, 'message' => 'Channels ready: ' . $r['made'] . ' made, ' . $r['posted'] . ' stint posts.'));
+        $w = (string) (edr_tb_vc_state_get((string) ($plan['channels']['ev'] ?? ''))['warn'] ?? '');
+        return rest_ensure_response(array('ok' => true, 'message' => 'Channels ready: ' . $r['made'] . ' made, ' . $r['posted'] . ' stint posts.' . ($w !== '' ? ' ' . $w : '')));
     }
     if ($act === 'delete') {
         $ev = (string) ($req->get_param('ev') ?: ($plan['channels']['ev'] ?? ''));

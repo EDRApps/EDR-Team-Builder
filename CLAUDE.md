@@ -256,6 +256,22 @@ Details in the plugin's [CLAUDE.md](files/edr-team-builder/CLAUDE.md).
   the way the steps view does, and is added after the tab routing line (the assembler anchors on `el.innerHTML =`).
   Same release: the Availability summary's "total driver-hours" is rounded to 0.1 (a float sum read
   "253.60000000000002h" on 26 Nov and pushed the card off a phone, failing the smoke test on live data).
+- 3.4.0 (after the 992 Cup, 28-29 Nov) **car text channels + safer driver change**:
+  - Drivers found typing in a voice channel's built-in chat too awkward, so `edr_tb_vc_sync` makes a **text channel
+    per car** (type 0, `edr_tb_vc_slug` of the car name: "Pro 2" -> `#pro-2`, topic "Stints and chat for …") beside
+    its voice channel, in the saved category ID. The stints go to the text channel and are **pinned**
+    (`PUT /channels/{tid}/pins/{msg}`); an "Updated stints" repost is pinned and the old pin removed. State per car:
+    `{id (voice), name, hash, tid, thash, pin}`; a car opened before 3.4.0 (id, no tid) gets its text channel and a
+    fresh post on the next sync. `edr_tb_vc_post` returns the first message ID. A refused pin (bot lacks Pin
+    Messages / Manage Messages) is a **warning** (`st.warn`, amber in the admin box), not a failure.
+    `edr_tb_vc_delete` deletes text then voice. "Test the bot" makes + deletes one of each and tries a pin.
+  - **Race day**: Saturday's only "Driver change done" tap (Pro 2, 13 min after the green) pulled the car's later
+    stints 2 h 08 m early. `rdChangeCtl`: the amber button shows only from `RD_EARLY_MIN` (20) minutes before the
+    current stint's planned end; before that a small **Early driver change?** link arms a confirm (`_rdArm`, 8 s,
+    `RD_ARM_MS`) that says who goes in and how far whose stints move, and **Yes, X is in now** sends `force:1`.
+    Same in the captain's race-day block (shared `rdBody`). Server: `/raceday` change refuses `big_shift` (409) when
+    it moves the car more than 3 h from its current shift without `force`. The Race day tab now says plainly it
+    does not follow the race by itself. Possible next step (not built): detect driver changes from Garage 61 laps.
 - **Smoke test (3.1.6)**: `tests/smoke/` opens the built bundle in headless Chrome (puppeteer-core):
   admin desktop + phone (every tab), driver phone in a Sydney clock (steps 2-4, then the Full planner),
   and fails on any script error, "undefined"/"NaN" text, phone overflow, or Stints showing the wrong
@@ -267,6 +283,11 @@ Details in the plugin's [CLAUDE.md](files/edr-team-builder/CLAUDE.md).
   3.3.0 adds a captain run (`?captain=1` makes the identified driver their car's captain, PIN `123456`; `&shift=<h>`
   moves the page clock): wrong/right PIN, moving a stint and saving, mid-race race-day block + report, and the admin
   captain picker, Make PIN and Race week step.
+  3.4.0: `&shift` now moves `new Date()` too (a `Date` subclass), not just `Date.now()`: `statusFor`'s `_today` uses
+  `new Date()`, so once the live plan's race was over (30 Nov) the captain and Sydney-driver runs landed on the next
+  race and the smoke test failed on live data for 3.3.1 as well. The Sydney driver run is shifted to a day before the
+  green flag like the others. Note the "… checked" lines print even when that run pushed a failure; only the final
+  "Smoke test passed." / "N problem(s)." line counts.
 
 ## Team Builder workflow & roles (v2.4)
 
@@ -290,8 +311,9 @@ driver-facing how-to, including the swap contact (2.4.8). Key facts:
   with line-up and stints both locked. Admin Preview/Send buttons hit `POST /confirm/remind`.
 - **Car voice channels (2.6.0)**: a Discord **bot** (settings `discord_bot_token`, `discord_guild_id`,
   `discord_category_id`; category falls back to the one named "Racing Preparation and Events")
-  makes one voice channel per car from 24 h before the first start, posts each car's stints in the
-  channel's chat (Discord `<t:…>` stamps, reposted with "Updated stints" when the text hash moves),
+  makes one voice channel per car from 24 h before the first start (and, since 3.4.0, a text channel
+  beside it), posts each car's stints in the text channel and pins them (Discord `<t:…>` stamps,
+  reposted and re-pinned with "Updated stints" when the text hash moves),
   and deletes them 12 h after the last finish. Hourly `edr_tb_vc_tick`; line-up and stints must be
   locked. Data comes from `plan.channels` (`channelPlan()`, written on admin save); state per event
   in `edr_tb_vc`. Admin box on the Stints tab → `POST /vc` (`test` / `create` / `delete`; delete
